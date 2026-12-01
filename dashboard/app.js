@@ -121,6 +121,7 @@
   var category = document.getElementById('category');
   var chain = document.getElementById('chain');
   var onlyWatchlist = document.getElementById('only-watchlist');
+  var verdictFilter = '';
   var body = document.getElementById('rows');
   var empty = document.getElementById('empty');
   var count = document.getElementById('count');
@@ -154,6 +155,7 @@
   }
 
   function matches(row) {
+    if (verdictFilter && row.verdict !== verdictFilter) return false;
     if (onlyWatchlist.checked && row.tvl_usd < DATA.floor_usd) return false;
     if (category.value && row.category !== category.value) return false;
     if (chain.value && (row.chains || []).indexOf(chain.value) === -1) return false;
@@ -399,6 +401,14 @@
 
   // ---------------------------------------------------------------- wiring
 
+  Array.prototype.forEach.call(document.querySelectorAll('button.vf'), function (b) {
+    b.addEventListener('click', function () {
+      verdictFilter = b.dataset.v;
+      Array.prototype.forEach.call(document.querySelectorAll('button.vf'), function (o) { o.classList.toggle('on', o === b); });
+      draw();
+    });
+  });
+
   [q, category, chain, onlyWatchlist].forEach(function (node) {
     node.addEventListener('input', draw);
     node.addEventListener('change', draw);
@@ -408,6 +418,8 @@
     category.value = '';
     chain.value = '';
     onlyWatchlist.checked = false;
+    verdictFilter = '';
+    Array.prototype.forEach.call(document.querySelectorAll('button.vf'), function (o) { o.classList.toggle('on', o.dataset.v === ''); });
     active = null;
     document.getElementById('detail').textContent = '';
     var hint = el('p', 'pick', 'Pick a row to see how its number was built and what to do about it.');
