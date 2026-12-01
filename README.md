@@ -21,6 +21,28 @@ pre-token protocol with the model in `lib/model.ts`, and writes:
 | `screenshots/` | the board, a detail view and a filtered view, each rendered from this dashboard at 1440×900 |
 | `dossier.json` | what the judge reads, written by the vendored `vendor/makefun-board.ts` |
 
+
+## The dashboard
+
+Three views of the same page, taken from this repository's dashboard at 1440×900 by a headless Chromium:
+
+**The board.** The top ten as cards, then every ranked row: TVL, the seven-day change, how long DefiLlama has
+tracked it with no token, the implied value with its bar, and the multiple of TVL it implies. Every column sorts,
+and the filters search protocols, categories and chains.
+
+![The board](screenshots/1-board.png)
+
+**A protocol's detail view.** The row's own sentence says why it sits where it does; below it the four factors are
+drawn as bars, the arithmetic is written out with the protocol's real figures, and the farm plan follows, each
+step with its cost and its time.
+
+![A protocol's detail view](screenshots/2-detail.png)
+
+**A filtered view.** Category, chain, a search box and a watchlist-only switch filter the board; the count says
+how many of the 220 rows survive.
+
+![A filtered view](screenshots/3-filtered.png)
+
 ## The model
 
 ```
