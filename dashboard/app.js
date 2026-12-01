@@ -64,6 +64,7 @@
 
   (function drawHero() {
     var hero = document.getElementById('hero');
+    if (!hero) return;
     (DATA.rows || []).slice(0, 6).forEach(function (row) {
       var card = el('div', 'hero-card');
       card.dataset.slug = row.slug;
