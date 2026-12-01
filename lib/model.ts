@@ -185,6 +185,7 @@ export interface Row {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  why: string;
   model: { version: string; category_multiple: number; growth_pct: number; growth_multiplier: number; maturity_multiplier: number; chain_multiplier: number; base_usd: number; peers_n: number; peers_kind: 'measured' | 'stated' };
   farm_steps: string[];
 }
@@ -230,6 +231,7 @@ export function buildBoard(snapshot: Snapshot): Board {
     token_status: 'pre-token' as const,
     age_days: s.b.ageDays,
     implied_value_usd: s.b.implied,
+    why: whySentence(s.p, s.b, i + 1),
     model: {
       version: MODEL_VERSION,
       category_multiple: s.b.categoryMultiple,
@@ -245,6 +247,16 @@ export function buildBoard(snapshot: Snapshot): Board {
   }));
   const live = snapshot.protocols.filter((p) => !recordsNoToken(p)).sort((a, b) => (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0)).slice(0, LIVE_ROWS);
   return { rows, watchlist_size: watchlistSize, early_size: early.length, live_size: live.length };
+}
+
+/** One sentence that says why this row sits where it does, from the same figures the model used. */
+function whySentence(p: Protocol, b: Break, rank: number): string {
+  const growth = p.change_7d === null ? 'no seven-day figure' : `${p.change_7d > 0 ? 'a ' + p.change_7d.toFixed(1) + ' per cent rise' : p.change_7d < 0 ? 'a ' + Math.abs(p.change_7d).toFixed(1) + ' per cent fall' : 'a flat week'}`;
+  const age = b.ageDays === null ? 'no first day on record' : `${b.ageDays} days tracked without a token`;
+  const peer = b.categoryMultiple;
+  const kind = p.category === null ? 'its business' : `the ${p.category} business`;
+  const tension = b.growthMultiplier >= 1.02 ? 'the week lifts it' : b.growthMultiplier <= 0.98 ? 'the week cuts it' : 'the week is neutral';
+  return `Rank ${rank}: $${Math.round(p.tvl_usd).toLocaleString('en-US')} of TVL priced at ${peer.toFixed(2)}× (${kind}), ${growth}, ${age} (maturity ${b.maturityMultiplier.toFixed(2)}×) and ${p.chains.length} chain${p.chains.length === 1 ? '' : 's'} at ${b.chainMultiplier.toFixed(2)}×, so ${tension} and the implied value lands at $${Math.round(b.implied).toLocaleString('en-US')}.`;
 }
 
 /** The gate's step rule: 3 to 12 steps, each 20 to 600 characters once trimmed, each with its cost and time. */
@@ -283,7 +295,7 @@ export function farmSteps(p: Protocol, b: Break): string[] {
   const tvl = money(p.tvl_usd);
   const cap = p.tvl_usd >= 5e8 ? 'a serious size' : p.tvl_usd >= 1e8 ? 'a working size' : 'an early size';
   const common = [
-    `Open the protocol's own app on ${chain} and read what it pays for before you sign anything: its record here is ${tvl} of TVL, ${cap} for this board.`,
+    `Open ${p.name} on ${chain} and read what it pays for before you sign anything: its record here is ${tvl} of TVL, ${cap} for this board, and ${p.chains.length} chain${p.chains.length === 1 ? '' : 's'} in all.`,
     `Write down the two dates that decide the trade: this snapshot is ${b.ageDays === null ? 'of a protocol whose first day DefiLlama never recorded' : `${b.ageDays} days after the day DefiLlama began tracking it`}, and a token usually follows a points season rather than a price.`,
   ];
   const byCategory: Record<string, string[]> = {
@@ -461,6 +473,7 @@ export function dataScript(board: Board, snapshot: Snapshot): string {
       listed_at: r.listed_at,
       age_days: r.age_days,
       implied_value_usd: r.implied_value_usd,
+      why: r.why,
       model: r.model,
       farm_steps: r.farm_steps,
     })),

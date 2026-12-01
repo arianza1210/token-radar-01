@@ -24,6 +24,8 @@
 
     <section class="stats" id="stats" aria-label="Radar in one line"></section>
 
+    <section class="hero" id="hero" aria-label="The ten strongest rows"></section>
+
     <section class="controls" aria-label="Filter the board">
       <label class="search">
         <span>Search</span>
@@ -75,10 +77,21 @@
       <div id="chart" class="chart"></div>
     </section>
 
+    <section class="chart-card" aria-label="TVL against implied value">
+      <h2>TVL against the value it implies</h2>
+      <p class="hint">Every board row, TVL across and implied value up, both on a log scale: the diagonal is a value at one times TVL, and the coloured band is where most of the board sits.</p>
+      <div id="scatter" class="scatter"></div>
+    </section>
+
     <section class="method" aria-label="The model">
       <h2>How a number is built</h2>
       <p class="formula" id="formula">implied = TVL × category multiple × growth × maturity × chains</p>
       <ul class="notes" id="notes"></ul>
+      <h2 class="sub-head">The multiples and the market behind them</h2>
+      <table class="peers" id="peers">
+        <thead><tr><th>Category</th><th class="num">Median MC/TVL</th><th class="num">Live peers</th><th class="num">Rows using it</th><th>Source</th></tr></thead>
+        <tbody></tbody>
+      </table>
     </section>
 
     <section class="live" aria-label="Protocols that already trade">

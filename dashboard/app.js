@@ -60,6 +60,25 @@
     stats.appendChild(box);
   });
 
+  // ---------------------------------------------------------------- the hero strip
+
+  (function drawHero() {
+    var hero = document.getElementById('hero');
+    (DATA.rows || []).slice(0, 6).forEach(function (row) {
+      var card = el('div', 'hero-card');
+      card.dataset.slug = row.slug;
+      card.appendChild(el('div', 'r', 'RANK ' + row.rank));
+      card.appendChild(el('b', null, row.name));
+      card.appendChild(el('div', 'v', usd(row.implied_value_usd)));
+      card.appendChild(el('div', 'c', (row.category || 'uncategorised') + ' · ' + usd(row.tvl_usd) + ' TVL'));
+      card.addEventListener('click', function () {
+        var target = body.querySelector('tr[data-slug="' + row.slug + '"]');
+        if (target) target.click();
+      });
+      hero.appendChild(card);
+    });
+  })();
+
   // ---------------------------------------------------------------- the filter inputs
 
   var categories = {};
@@ -195,6 +214,11 @@
     panel.appendChild(el('div', 'kicker', 'rank ' + row.rank + ' · ' + (row.category || 'uncategorised')));
     panel.appendChild(el('h3', null, row.name));
 
+    if (row.why) {
+      var why = el('p', 'why', row.why);
+      panel.appendChild(why);
+    }
+
     var big = el('div', 'big', usd(row.implied_value_usd));
     big.appendChild(el('small', null, ' implied value'));
     panel.appendChild(big);
@@ -256,6 +280,59 @@
   ];
   var noteList = document.getElementById('notes');
   notes.forEach(function (text) { noteList.appendChild(el('li', null, text)); });
+
+  (function drawPeers() {
+    var byCat = {};
+    DATA.rows.forEach(function (r) {
+      var key = r.category || 'uncategorised';
+      byCat[key] = byCat[key] || { n: 0, multiple: r.model.category_multiple, kind: r.model.peers_kind, peers: r.model.peers_n };
+      byCat[key].n += 1;
+    });
+    var body2 = document.querySelector('#peers tbody');
+    Object.keys(byCat).sort(function (a, b) { return byCat[b].n - byCat[a].n; }).forEach(function (key) {
+      var info = byCat[key];
+      var tr = el('tr');
+      tr.appendChild(el('td', null, key));
+      tr.appendChild(el('td', 'num', info.multiple.toFixed(2) + '×'));
+      tr.appendChild(el('td', 'num', info.kind === 'measured' ? String(info.peers) : '—'));
+      tr.appendChild(el('td', 'num', String(info.n)));
+      tr.appendChild(el('td', null, info.kind === 'measured' ? 'measured median' : 'stated figure'));
+      body2.appendChild(tr);
+    });
+  })();
+
+  (function drawScatter() {
+    var rows = DATA.rows.filter(function (r) { return r.tvl_usd > 0 && r.implied_value_usd > 0; });
+    if (!rows.length) return;
+    var W = 1200, H = 320, pad = 44;
+    var xs = rows.map(function (r) { return Math.log10(r.tvl_usd); });
+    var ys = rows.map(function (r) { return Math.log10(r.implied_value_usd); });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    var sx = function (v) { return pad + ((Math.log10(v) - x0) / (x1 - x0 || 1)) * (W - pad * 2); };
+    var sy = function (v) { return H - pad - ((Math.log10(v) - y0) / (y1 - y0 || 1)) * (H - pad * 2); };
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="TVL against implied value">';
+    for (var i = 0; i <= 4; i++) {
+      var gy = pad + (i * (H - pad * 2)) / 4;
+      var gx = pad + (i * (W - pad * 2)) / 4;
+      svg += '<line class="grid" x1="' + pad + '" y1="' + gy + '" x2="' + (W - pad) + '" y2="' + gy + '"/>';
+      svg += '<line class="grid" x1="' + gx + '" y1="' + pad + '" x2="' + gx + '" y2="' + (H - pad) + '"/>';
+    }
+    svg += '<line class="axis" x1="' + pad + '" y1="' + (H - pad) + '" x2="' + (W - pad) + '" y2="' + (H - pad) + '"/>';
+    svg += '<line class="axis" x1="' + pad + '" y1="' + pad + '" x2="' + pad + '" y2="' + (H - pad) + '"/>';
+    // diagonal: implied = TVL
+    var lo = Math.max(x0, y0), hi = Math.min(x1, y1);
+    if (hi > lo) {
+      svg += '<line class="guide" x1="' + sx(Math.pow(10, lo)) + '" y1="' + sy(Math.pow(10, lo)) + '" x2="' + sx(Math.pow(10, hi)) + '" y2="' + sy(Math.pow(10, hi)) + '"/>';
+    }
+    rows.forEach(function (r) {
+      svg += '<circle class="dot" cx="' + sx(r.tvl_usd).toFixed(1) + '" cy="' + sy(r.implied_value_usd).toFixed(1) + '" r="' + (r.rank <= 10 ? 5 : 3.2) + '"><title>' + r.name + ' · TVL ' + usd(r.tvl_usd) + ' · implied ' + usd(r.implied_value_usd) + '</title></circle>';
+    });
+    svg += '<text class="label" x="' + pad + '" y="' + (H - 14) + '">TVL →</text>';
+    svg += '<text class="label" x="12" y="' + (pad - 12) + '">implied value ↑</text>';
+    svg += '</svg>';
+    document.getElementById('scatter').innerHTML = svg;
+  })();
 
   var liveBody = document.getElementById('live-rows');
   (DATA.live || []).slice(0, 12).forEach(function (row) {
