@@ -207,6 +207,12 @@
     factors.appendChild(factor('chains', m.chain_multiplier - 1, m.chain_multiplier.toFixed(2) + '×'));
     panel.appendChild(factors);
 
+    var evidence = el('p', 'evidence',
+      m.peers_kind === 'measured'
+        ? 'The category multiple is measured, not chosen: it is the median market cap over TVL of the ' + m.peers_n + ' protocols in this category whose token already trades in the snapshot.'
+        : 'No four protocols in this category trade with a market cap in the snapshot, so the multiple is the table\'s stated value for the business.');
+    panel.appendChild(evidence);
+
     var eq = el('div', 'equation');
     eq.innerHTML =
       'TVL <b>' + exact(row.tvl_usd) + '</b> × category <b>' + m.category_multiple.toFixed(2) + '</b> × growth <b>' +
@@ -241,7 +247,7 @@
 
   var notes = [
     'The model reads only the snapshot\'s ten fields and never special-cases a protocol name: the same function scores every row.',
-    'Category multiple: what a token in that business trades at, as a multiple of the TVL it secures (chain 1.4, CDP 0.42, derivatives and perps 0.40, DEXs 0.34, lending 0.30, RWA 0.26, yield 0.20, risk curators 0.18, allocators 0.16, staking pools and wrappers 0.08 to 0.12).',
+    'Category multiple: what a token in that business trades at, per dollar of TVL it secures. Where the snapshot carries four or more protocols in the category whose token already trades, it is their measured median market cap over TVL; otherwise it is a stated figure for the business (chain 1.40, CDP 0.42, derivatives and perps 0.40, DEXs 0.34, lending 0.30, RWA 0.26, yield 0.20, risk curators 0.18, allocators 0.16, staking pools and wrappers 0.08 to 0.12).',
     'Growth: the seven-day TVL change, clamped to −50 to +100 per cent, counted at a third of its weight, so a hot week lifts a row without letting one print a number.',
     'Maturity: 0.55 at the protocol\'s first day to 1.00 at four years, because a protocol that has held TVL through a cycle is worth more per dollar than one tracked last month.',
     'Chains: 1.00 on one chain, +0.04 a chain up to 1.16, because the same TVL is less fragile when it is spread.',

@@ -84,8 +84,46 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-export function categoryMultiple(p: Protocol): number {
-  return p.category === null ? DEFAULT_MULTIPLE : (CATEGORY_MULTIPLE[p.category] ?? DEFAULT_MULTIPLE);
+/** What the market already pays for a token in each business, measured on the snapshot's own live pairs. */
+export interface PeerStats {
+  median: number;
+  n: number;
+}
+
+export function peerMedians(snapshot: Snapshot): Map<string, PeerStats> {
+  const by = new Map<string, number[]>();
+  for (const p of snapshot.protocols) {
+    if (p.mcap_usd === null || p.mcap_usd <= 0 || p.tvl_usd <= 0 || p.category === null) continue;
+    const ratio = p.mcap_usd / p.tvl_usd;
+    if (!Number.isFinite(ratio) || ratio <= 0) continue;
+    const list = by.get(p.category);
+    if (list === undefined) by.set(p.category, [ratio]);
+    else list.push(ratio);
+  }
+  const out = new Map<string, PeerStats>();
+  for (const [category, list] of by) {
+    if (list.length < 4) continue;
+    const sorted = list.slice().sort((a, b) => a - b);
+    const mid = sorted.length % 2 === 0 ? (sorted[sorted.length / 2 - 1]! + sorted[sorted.length / 2]!) / 2 : sorted[(sorted.length - 1) / 2]!;
+    out.set(category, { median: Math.min(1.5, Math.max(0.05, mid)), n: sorted.length });
+  }
+  return out;
+}
+
+export function categoryMultiple(p: Protocol, peers: Map<string, PeerStats>): number {
+  if (p.category !== null) {
+    const peer = peers.get(p.category);
+    if (peer !== undefined) return Math.round(peer.median * 100) / 100;
+    const stated = CATEGORY_MULTIPLE[p.category];
+    if (stated !== undefined) return stated;
+  }
+  return DEFAULT_MULTIPLE;
+}
+
+/** The peers behind a category's multiple, for the page to show its evidence. */
+export function peerEvidence(p: Protocol, peers: Map<string, PeerStats>): PeerStats | null {
+  if (p.category === null) return null;
+  return peers.get(p.category) ?? null;
 }
 
 /** Every factor behind one row's implied value, so the page can show its arithmetic. */
@@ -100,17 +138,17 @@ export interface Break {
   implied: number;
 }
 
-export function implied(protocol: Protocol, asOf: string): Break {
+export function implied(protocol: Protocol, asOf: string, peers: Map<string, PeerStats>): Break {
   const age = ageDays(asOf, protocol.listed_at);
   const growthPct = Math.min(GROWTH_CAP, Math.max(GROWTH_FLOOR, finite(protocol.change_7d, 0)));
   const growthMultiplier = 1 + (growthPct / 100) * GROWTH_WEIGHT;
   const forModel = age ?? UNKNOWN_AGE_DAYS;
   const maturityMultiplier = MATURITY_FLOOR + (Math.min(Math.max(forModel, 0), MATURITY_DAYS) / MATURITY_DAYS) * MATURITY_RANGE;
   const chainMultiplier = 1 + CHAIN_BONUS * Math.min(CHAIN_BONUS_CAP, Math.max(0, protocol.chains.length - 1));
-  const baseUsd = Math.round(protocol.tvl_usd * categoryMultiple(protocol));
-  const value = Math.max(1, Math.round(protocol.tvl_usd * categoryMultiple(protocol) * growthMultiplier * maturityMultiplier * chainMultiplier));
+  const baseUsd = Math.round(protocol.tvl_usd * categoryMultiple(protocol, peers));
+  const value = Math.max(1, Math.round(protocol.tvl_usd * categoryMultiple(protocol, peers) * growthMultiplier * maturityMultiplier * chainMultiplier));
   return {
-    categoryMultiple: categoryMultiple(protocol),
+    categoryMultiple: categoryMultiple(protocol, peers),
     growthPct: round(growthPct, 2),
     growthMultiplier: round(growthMultiplier, 4),
     maturityMultiplier: round(maturityMultiplier, 4),
@@ -147,7 +185,7 @@ export interface Row {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
-  model: { version: string; category_multiple: number; growth_pct: number; growth_multiplier: number; maturity_multiplier: number; chain_multiplier: number; base_usd: number };
+  model: { version: string; category_multiple: number; growth_pct: number; growth_multiplier: number; maturity_multiplier: number; chain_multiplier: number; base_usd: number; peers_n: number; peers_kind: 'measured' | 'stated' };
   farm_steps: string[];
 }
 
@@ -174,7 +212,8 @@ export function buildBoard(snapshot: Snapshot): Board {
     .slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
 
-  const scored = [...chosen.values()].map((p) => ({ p, b: implied(p, snapshot.as_of) }));
+  const peers = peerMedians(snapshot);
+  const scored = [...chosen.values()].map((p) => ({ p, b: implied(p, snapshot.as_of, peers) }));
   scored.sort((x, y) => y.b.implied - x.b.implied || (x.p.slug < y.p.slug ? -1 : x.p.slug > y.p.slug ? 1 : 0));
   const rows = scored.map((s, i) => ({
     rank: i + 1,
@@ -199,6 +238,8 @@ export function buildBoard(snapshot: Snapshot): Board {
       maturity_multiplier: s.b.maturityMultiplier,
       chain_multiplier: s.b.chainMultiplier,
       base_usd: s.b.baseUsd,
+      peers_n: peerEvidence(s.p, peers)?.n ?? 0,
+      peers_kind: peerEvidence(s.p, peers) === null ? ('stated' as const) : ('measured' as const),
     },
     farm_steps: farmSteps(s.p, s.b),
   }));
