@@ -50,12 +50,13 @@
         <table id="table">
           <thead>
             <tr>
-              <th class="num">#</th>
-              <th>Protocol</th>
-              <th class="num">TVL</th>
-              <th class="num">7d</th>
-              <th class="num">Implied</th>
-              <th class="num">×TVL</th>
+              <th class="num"><button type="button" class="sort" data-key="rank">#</button></th>
+              <th><button type="button" class="sort" data-key="name">Protocol</button></th>
+              <th class="num"><button type="button" class="sort" data-key="tvl">TVL</button></th>
+              <th class="num"><button type="button" class="sort" data-key="chg">7d</button></th>
+              <th class="num"><button type="button" class="sort" data-key="age">Age</button></th>
+              <th class="num"><button type="button" class="sort" data-key="imp" data-first="1">Implied</button></th>
+              <th class="num"><button type="button" class="sort" data-key="mult">×TVL</button></th>
             </tr>
           </thead>
           <tbody id="rows"></tbody>
@@ -67,6 +68,12 @@
         <p class="pick">Pick a row to see how its number was built and what to do about it.</p>
       </aside>
     </main>
+
+    <section class="chart-card" aria-label="Implied value by category">
+      <h2>Where the value sits</h2>
+      <p class="hint">The board's implied value summed by category: the bars are the snapshot's own figures through the model, not a forecast.</p>
+      <div id="chart" class="chart"></div>
+    </section>
 
     <section class="method" aria-label="The model">
       <h2>How a number is built</h2>

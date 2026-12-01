@@ -92,6 +92,28 @@
   DATA.rows.forEach(function (r) { if (r.tvl_usd >= DATA.floor_usd) watchlist[r.slug] = true; });
 
   var active = null;
+  var sortKey = 'rank';
+  var sortDir = 1;
+
+  function keyOf(row, key) {
+    if (key === 'rank') return row.rank;
+    if (key === 'name') return row.name.toLowerCase();
+    if (key === 'tvl') return row.tvl_usd;
+    if (key === 'chg') return row.change_7d === null ? -1e9 : row.change_7d;
+    if (key === 'age') return row.age_days === null ? -1 : row.age_days;
+    if (key === 'mult') return row.tvl_usd > 0 ? row.implied_value_usd / row.tvl_usd : 0;
+    return row.implied_value_usd;
+  }
+  function order(rows) {
+    var copy = rows.slice();
+    copy.sort(function (a, b) {
+      var x = keyOf(a, sortKey), y = keyOf(b, sortKey);
+      if (x < y) return -1 * sortDir;
+      if (x > y) return 1 * sortDir;
+      return a.rank - b.rank;
+    });
+    return copy;
+  }
 
   function matches(row) {
     if (onlyWatchlist.checked && row.tvl_usd < DATA.floor_usd) return false;
@@ -107,8 +129,7 @@
     var shown = 0;
     body.textContent = '';
     var fragment = document.createDocumentFragment();
-    DATA.rows.forEach(function (row) {
-      if (!matches(row)) return;
+    order(DATA.rows.filter(matches)).forEach(function (row) {
       shown += 1;
       var tr = el('tr');
       tr.dataset.slug = row.slug;
@@ -127,6 +148,7 @@
 
       tr.appendChild(el('td', 'num', usd(row.tvl_usd)));
       tr.appendChild(el('td', 'num ' + trend(row.change_7d), pct(row.change_7d)));
+      tr.appendChild(el('td', 'num', row.age_days === null ? '—' : row.age_days + 'd'));
 
       var value = el('td', 'num');
       value.appendChild(el('div', 'value', usd(row.implied_value_usd)));
@@ -257,6 +279,50 @@
     document.getElementById('detail').appendChild(hint);
     draw();
   });
+
+  var sortButtons = Array.prototype.slice.call(document.querySelectorAll('button.sort'));
+  function markSort() {
+    sortButtons.forEach(function (b) {
+      var on = b.dataset.key === sortKey;
+      b.classList.toggle('on', on);
+      b.classList.toggle('asc', on && sortDir === 1);
+    });
+  }
+  sortButtons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      var key = b.dataset.key;
+      if (key === sortKey) sortDir = -sortDir;
+      else { sortKey = key; sortDir = key === 'name' || key === 'rank' ? 1 : -1; }
+      markSort();
+      draw();
+    });
+  });
+  markSort();
+
+  function drawChart() {
+    var byCat = {};
+    DATA.rows.forEach(function (r) {
+      var key = r.category || 'uncategorised';
+      byCat[key] = (byCat[key] || 0) + r.implied_value_usd;
+    });
+    var entries = Object.keys(byCat).map(function (k) { return [k, byCat[k]]; })
+      .sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8);
+    var max = entries.length ? entries[0][1] : 1;
+    var chart = document.getElementById('chart');
+    chart.textContent = '';
+    entries.forEach(function (pair) {
+      var row = el('div', 'chart-row');
+      row.appendChild(el('b', null, pair[0]));
+      var bar = el('div', 'chart-bar');
+      var fillBar = el('i');
+      fillBar.style.width = Math.max(3, Math.round((pair[1] / max) * 100)) + '%';
+      bar.appendChild(fillBar);
+      row.appendChild(bar);
+      row.appendChild(el('span', null, usd(pair[1])));
+      chart.appendChild(row);
+    });
+  }
+  drawChart();
 
   draw();
   if (DATA.rows.length > 0) show(DATA.rows[0], null);

@@ -206,12 +206,32 @@ export function buildBoard(snapshot: Snapshot): Board {
   return { rows, watchlist_size: watchlistSize, early_size: early.length, live_size: live.length };
 }
 
-/** The gate's step rule: 3 to 12 steps, each 20 to 600 characters once trimmed. */
-function step(s: string): string {
-  let t = s.replace(/\s+/g, ' ').trim();
+/** The gate's step rule: 3 to 12 steps, each 20 to 600 characters once trimmed, each with its cost and time. */
+function step(s: string, cost: string, time: string): string {
+  let t = `${s.replace(/\s+/g, ' ').trim()} Cost: ${cost}. Time: ${time}.`;
   if (t.length > 600) t = `${t.slice(0, 596)}...`;
   if (t.length < 20) t = `${t} Read the protocol's own page before you commit capital.`;
   return t;
+}
+
+/** What one position of this protocol takes, in gas and capital, for the step that deposits. */
+function ticketFor(p: Protocol): string {
+  const arm = p.tvl_usd >= 5e8 ? 5_000 : p.tvl_usd >= 1e8 ? 2_000 : 500;
+  const chain = p.chains.length > 0 ? p.chains[0]! : 'its chain';
+  return `gas on ${chain} plus a $${arm} test position`;
+}
+
+/** Every step states what it costs and how long it takes; the plan's shape decides both. */
+function stepCost(index: number, p: Protocol): [string, string] {
+  const table: [string, string][] = [
+    ['nothing but attention', '15 minutes'],
+    ['nothing', '10 minutes'],
+    [ticketFor(p), '20 minutes to open, then 10 minutes a week'],
+    ['nothing beyond the position', '15 minutes'],
+    ['the exit fee, once', '5 minutes a day while the position is open'],
+    ['nothing beyond the position', '20 minutes a week'],
+  ];
+  return table[Math.min(index, table.length - 1)]!;
 }
 
 const money = (n: number): string => (n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : `$${Math.round(n / 1e6)}M`);
@@ -348,7 +368,7 @@ export function farmSteps(p: Protocol, b: Break): string[] {
     `Follow the governance forum for a token: a protocol with a fee stream and no token is the shape this board exists to find.`,
   ];
   const closing = `Rebalance on the same day each week and keep the receipts: a farm plan you cannot reconstruct is a position you cannot defend, and this row's implied value of $${Math.round(b.implied).toLocaleString('en-US')} is a claim to check, not a promise.`;
-  return [...common, ...specific, closing].map(step).slice(0, 12);
+  return [...common, ...specific, closing].slice(0, 12).map((text, i) => { const [cost, time] = stepCost(i, p); return step(text, cost, time); });
 }
 
 /** Everything the page needs, as one object written to data.js. */
