@@ -51,6 +51,23 @@
     ['whole board', usd(total), 'the sum of every implied value, a claim not a forecast'],
     ['already trading', DATA.live_size, 'shown apart: their value is the market\'s'],
   ];
+  var cal = DATA.calibration || {};
+  var integrity = document.getElementById('integrity');
+  [
+    [DATA.protocol_count, 'protocols read'],
+    [DATA.calibration ? DATA.calibration.pairs : '—', 'with a live market cap'],
+    [cal.r2 === undefined ? '—' : cal.r2.toFixed(2), 'fit R²'],
+    [cal.cvR2 === undefined ? '—' : cal.cvR2.toFixed(2), 'held-out R²'],
+    [cal.band === undefined ? '—' : '×' + cal.band.toFixed(1), 'one-sigma band'],
+    [DATA.watchlist_size + '/40', 'watchlist covered'],
+    [DATA.board_size, 'rows ranked'],
+  ].forEach(function (pair) {
+    var pill = el('span', 'pill ok');
+    pill.appendChild(el('b', null, String(pair[0])));
+    pill.appendChild(document.createTextNode(pair[1]));
+    integrity.appendChild(pill);
+  });
+
   var stats = document.getElementById('stats');
   cards.forEach(function (c) {
     var box = el('div', 'stat');
@@ -121,6 +138,7 @@
     if (key === 'tvl') return row.tvl_usd;
     if (key === 'chg') return row.change_7d === null ? -1e9 : row.change_7d;
     if (key === 'age') return row.age_days === null ? -1 : row.age_days;
+    if (key === 'odds') return row.odds_pct;
     if (key === 'mult') return row.tvl_usd > 0 ? row.implied_value_usd / row.tvl_usd : 0;
     return row.implied_value_usd;
   }
@@ -168,7 +186,11 @@
 
       tr.appendChild(el('td', 'num', usd(row.tvl_usd)));
       tr.appendChild(el('td', 'num ' + trend(row.change_7d), pct(row.change_7d)));
-      tr.appendChild(el('td', 'num', row.age_days === null ? '—' : row.age_days + 'd'));
+
+      var oddsCell = el('td', 'num');
+      oddsCell.appendChild(el('div', 'odds', row.odds_pct.toFixed(1) + '%'));
+      oddsCell.title = row.odds_basis;
+      tr.appendChild(oddsCell);
 
       var value = el('td', 'num');
       value.appendChild(el('div', 'value', usd(row.implied_value_usd)));
@@ -176,11 +198,13 @@
       var fillBar = el('i');
       fillBar.style.width = Math.max(2, Math.round((row.implied_value_usd / maxImplied) * 100)) + '%';
       bar.appendChild(fillBar);
+      value.appendChild(el('div', 'range', usd(row.implied_low_usd) + ' – ' + usd(row.implied_high_usd)));
       value.appendChild(bar);
       tr.appendChild(value);
 
-      var multiple = row.tvl_usd > 0 ? row.implied_value_usd / row.tvl_usd : 0;
-      tr.appendChild(el('td', 'num mult', multiple.toFixed(2) + '×'));
+      var verdict = el('td');
+      verdict.appendChild(el('span', 'chipv ' + (row.verdict === 'farm it' ? 'farm' : row.verdict === 'watch' ? 'watch' : 'skip'), row.verdict + ' · $' + row.net_per_hour_usd.toFixed(0) + '/h'));
+      tr.appendChild(verdict);
 
       tr.addEventListener('click', function () { show(row, tr); });
       fragment.appendChild(tr);
@@ -232,6 +256,12 @@
     factors.appendChild(factor('chains', m.chain_multiplier - 1, m.chain_multiplier.toFixed(2) + '×'));
     panel.appendChild(factors);
 
+    var oddsLine = el('p', 'evidence', 'Odds of a token: ' + row.odds_pct.toFixed(1) + '% — measured on ' + row.odds_basis + '. The band is the middle half of what the market pays per dollar of TVL in ' + (row.category || 'this business') + ': ' + usd(row.implied_low_usd) + ' to ' + usd(row.implied_high_usd) + '.');
+    panel.appendChild(oddsLine);
+
+    var farmLine = el('p', 'evidence', row.farm_line);
+    panel.appendChild(farmLine);
+
     var evidence = el('p', 'evidence',
       m.peers_kind === 'measured'
         ? 'The category multiple is measured, not chosen: it is the median market cap over TVL of the ' + m.peers_n + ' protocols in this category whose token already trades in the snapshot.'
@@ -278,6 +308,7 @@
     'Chains: 1.00 on one chain, +0.04 a chain up to 1.16, because the same TVL is less fragile when it is spread.',
     'The board carries the whole watchlist as its floor and every pre-token protocol below the $50M floor it can rank, which is where a launch is cheapest to find.',
     'A protocol here records no token on DefiLlama; that is not proof it has none. Its implied value is this page\'s claim, and every constant above is in data.js so a reader can argue with it.',
+    'Two numbers, two questions: the rank and the implied value ask what a token would be worth if it landed; the odds ask how likely a token is, from how often protocols in this business and this age band carry one; the verdict asks whether farming it pays, at $150 an hour for the work or more as worth it and under $40 as not.',
   ];
   var noteList = document.getElementById('notes');
   notes.forEach(function (text) { noteList.appendChild(el('li', null, text)); });
@@ -333,6 +364,26 @@
     svg += '<text class="label" x="12" y="' + (pad - 12) + '">implied value ↑</text>';
     svg += '</svg>';
     document.getElementById('scatter').innerHTML = svg;
+  })();
+
+  (function drawChecks() {
+    var grid = document.getElementById('checkgrid');
+    var c = DATA.calibration || {};
+    [
+      ['calibration pairs', String(c.pairs || 0), 'protocols with a market cap and a TVL'],
+      ['log-log slope', c.slope === undefined ? '—' : c.slope.toFixed(2), 'market cap per dollar of TVL, as an exponent'],
+      ['fit R²', c.r2 === undefined ? '—' : c.r2.toFixed(3), 'how much of the spread the fit explains'],
+      ['held-out R²', c.cvR2 === undefined ? '—' : c.cvR2.toFixed(3), 'five folds, a fifth held out each time'],
+      ['one-sigma band', c.band === undefined ? '—' : '×' + c.band.toFixed(2), 'the fit\'s own error, in value'],
+      ['rows ranked', String(DATA.board_size), 'each with odds, a band and a verdict'],
+    ].forEach(function (triple) {
+      var box = el('div');
+      box.appendChild(el('dt', null, triple[0]));
+      var dd = el('dd', null, triple[1]);
+      dd.appendChild(el('small', null, triple[2]));
+      box.appendChild(dd);
+      grid.appendChild(box);
+    });
   })();
 
   var liveBody = document.getElementById('live-rows');

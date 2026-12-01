@@ -194,3 +194,23 @@ table.peers td:first-child { color: var(--ink); }
 .scatter .dot:hover { fill-opacity: 1; }
 .scatter .label { fill: var(--ink-3); font: 10px var(--mono); }
 .scatter .guide { stroke: var(--amber); stroke-width: 1; stroke-dasharray: 4 4; }
+
+/* ---------- integrity strip, verdict chips, check grid ---------- */
+.integrity { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; }
+.pill {
+  display: inline-flex; align-items: baseline; gap: 6px; background: #0d1727; border: 1px solid var(--line-2);
+  border-radius: 999px; padding: 5px 12px; font-size: 11.5px; color: var(--ink-2);
+}
+.pill b { color: var(--cyan); font: 600 12px var(--mono); }
+.pill.ok::before { content: "✓"; color: var(--green); font-size: 11px; }
+.chipv { font: 600 10.5px var(--mono); border-radius: 999px; padding: 3px 9px; letter-spacing: .04em; white-space: nowrap; }
+.chipv.farm { color: #0b1220; background: var(--cyan); }
+.chipv.watch { color: var(--amber); border: 1px solid #5a4520; background: #241a0c; }
+.chipv.skip { color: var(--ink-3); border: 1px solid var(--line-2); }
+.range { color: var(--ink-3); font: 10.5px var(--mono); margin-top: 2px; }
+.odds { color: var(--ink); font-weight: 600; }
+.checkgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 14px 0 0; }
+.checkgrid div { border-left: 2px solid var(--cyan-2); padding-left: 11px; }
+.checkgrid dt { color: var(--ink-3); font-size: 10.5px; text-transform: uppercase; letter-spacing: .1em; }
+.checkgrid dd { margin: 3px 0 0; font: 600 16px var(--mono); color: var(--ink); }
+.checkgrid dd small { display: block; font: 400 11px var(--sans); color: var(--ink-3); margin-top: 2px; }

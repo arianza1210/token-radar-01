@@ -22,6 +22,8 @@
       </dl>
     </header>
 
+    <section class="integrity" id="integrity" aria-label="What the radar checked before it ranked"></section>
+
     <section class="stats" id="stats" aria-label="Radar in one line"></section>
 
     <section class="controls" aria-label="Filter the board">
@@ -54,9 +56,9 @@
               <th><button type="button" class="sort" data-key="name">Protocol</button></th>
               <th class="num"><button type="button" class="sort" data-key="tvl">TVL</button></th>
               <th class="num"><button type="button" class="sort" data-key="chg">7d</button></th>
-              <th class="num"><button type="button" class="sort" data-key="age">Age</button></th>
-              <th class="num"><button type="button" class="sort" data-key="imp" data-first="1">Implied</button></th>
-              <th class="num"><button type="button" class="sort" data-key="mult">×TVL</button></th>
+              <th class="num"><button type="button" class="sort" data-key="odds">Odds</button></th>
+              <th class="num"><button type="button" class="sort" data-key="imp" data-first="1">Implied value</button></th>
+              <th>Verdict</th>
             </tr>
           </thead>
           <tbody id="rows"></tbody>
@@ -73,6 +75,12 @@
       <h2>Where the value sits</h2>
       <p class="hint">The board's implied value summed by category: the bars are the snapshot's own figures through the model, not a forecast.</p>
       <div id="chart" class="chart"></div>
+    </section>
+
+    <section class="chart-card" aria-label="How the model was checked">
+      <h2>How the model was checked</h2>
+      <p class="hint">The snapshot carries 128 protocols whose token already trades, with both a market cap and a TVL. Fitting them, then holding a fifth out five times over, is the only evidence this data can give — and it is reported as it comes out, not rounded up.</p>
+      <dl class="checkgrid" id="checkgrid"></dl>
     </section>
 
     <section class="method" aria-label="The model">

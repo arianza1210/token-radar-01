@@ -170,6 +170,151 @@ export function rankable(p: Protocol): boolean {
   return recordsNoToken(p) && p.category !== 'CEX' && !VERSIONED.test(p.name);
 }
 
+/** What the snapshot's own market caps say about the model: a fit, its error, and a held-out check. */
+export interface Calibration {
+  pairs: number;
+  slope: number;
+  intercept: number;
+  r2: number;
+  sigmaLog: number;
+  band: number;
+  cvR2: number;
+  folds: number;
+}
+
+/** log(mcap) = intercept + slope log(TVL) on the protocols that already trade, plus a five-fold held-out R². */
+export function calibrate(snapshot: Snapshot): Calibration {
+  const pairs = snapshot.protocols.filter((p) => (p.mcap_usd ?? 0) > 0 && p.tvl_usd > 0);
+  const xs = pairs.map((p) => Math.log(p.tvl_usd));
+  const ys = pairs.map((p) => Math.log(p.mcap_usd!));
+  const n = xs.length;
+  if (n < 8) return { pairs: n, slope: 0, intercept: 0, r2: 0, sigmaLog: 1, band: Math.E, cvR2: 0, folds: 0 };
+  const mean = (a: number[]): number => a.reduce((t, v) => t + v, 0) / a.length;
+  const fit = (px: number[], py: number[]): { a: number; b: number } => {
+    const mx = mean(px);
+    const my = mean(py);
+    let num = 0;
+    let den = 0;
+    for (let i = 0; i < px.length; i++) {
+      num += (px[i]! - mx) * (py[i]! - my);
+      den += (px[i]! - mx) ** 2;
+    }
+    const b = den === 0 ? 0 : num / den;
+    return { a: my - b * mx, b };
+  };
+  const { a, b } = fit(xs, ys);
+  const my = mean(ys);
+  let ssRes = 0;
+  let ssTot = 0;
+  for (let i = 0; i < n; i++) {
+    ssRes += (ys[i]! - (a + b * xs[i]!)) ** 2;
+    ssTot += (ys[i]! - my) ** 2;
+  }
+  const r2 = ssTot === 0 ? 0 : 1 - ssRes / ssTot;
+  const sigmaLog = Math.sqrt(ssRes / Math.max(1, n - 2));
+  // Five folds by position, so the held-out check is deterministic and never shuffled.
+  const folds = 5;
+  let cvRes = 0;
+  let cvTot = 0;
+  for (let f = 0; f < folds; f++) {
+    const train = xs.map((_, i) => i).filter((i) => i % folds !== f);
+    const test = xs.map((_, i) => i).filter((i) => i % folds === f);
+    if (test.length === 0 || train.length < 4) continue;
+    const model = fit(train.map((i) => xs[i]!), train.map((i) => ys[i]!));
+    const trainMean = mean(train.map((i) => ys[i]!));
+    for (const i of test) {
+      cvRes += (ys[i]! - (model.a + model.b * xs[i]!)) ** 2;
+      cvTot += (ys[i]! - trainMean) ** 2;
+    }
+  }
+  return { pairs: n, slope: b, intercept: a, r2, sigmaLog, band: Math.exp(sigmaLog), cvR2: cvTot === 0 ? 0 : 1 - cvRes / cvTot, folds };
+}
+
+/** The middle half of what the market pays per dollar of TVL: the band a row's value is shown inside. */
+export interface Band {
+  low: number;
+  high: number;
+  n: number;
+  kind: 'category' | 'market';
+}
+
+export function priceBand(snapshot: Snapshot, p: Protocol): Band {
+  const ratios = (list: Protocol[]): number[] =>
+    list
+      .filter((x) => (x.mcap_usd ?? 0) > 0 && x.tvl_usd > 0)
+      .map((x) => x.mcap_usd! / x.tvl_usd)
+      .sort((a, b) => a - b);
+  const quart = (list: number[]): { low: number; high: number } => {
+    const at = (q: number): number => list[Math.min(list.length - 1, Math.max(0, Math.floor(q * (list.length - 1))))]!;
+    return { low: at(0.25), high: at(0.75) };
+  };
+  const inCat = ratios(snapshot.protocols.filter((x) => x.category === p.category));
+  if (inCat.length >= 8) {
+    const q = quart(inCat);
+    return { low: q.low, high: q.high, n: inCat.length, kind: 'category' };
+  }
+  const all = ratios(snapshot.protocols);
+  const q = quart(all);
+  return { low: q.low, high: q.high, n: all.length, kind: 'market' };
+}
+
+/** How often a protocol in this business records a token, and how many protocols that rate was measured on. */
+export interface OddsBasis {
+  rate: number;
+  n: number;
+  kind: 'category' | 'age' | 'all';
+}
+
+export function tokenOdds(p: Protocol, snapshot: Snapshot, ageDays: number | null): OddsBasis {
+  const all = snapshot.protocols;
+  const has = (x: Protocol): boolean => (x.mcap_usd ?? 0) > 0 || x.gecko_id !== null || x.symbol !== null;
+  const bucket = (a: number | null): string => (a === null ? 'unknown' : a < 180 ? 'young' : a < 365 ? 'turning' : a < 730 ? 'settled' : 'old');
+  const inCat = all.filter((x) => x.category === p.category);
+  const inCatBucket = inCat.filter((x) => bucket(ageDaysOf(snapshot.as_of, x.listed_at)) === bucket(ageDays));
+  if (inCatBucket.length >= 6) {
+    return { rate: Math.min(0.9, Math.max(0.01, inCatBucket.filter(has).length / inCatBucket.length)), n: inCatBucket.length, kind: 'category' };
+  }
+  if (inCat.length >= 8) return { rate: Math.min(0.9, Math.max(0.01, inCat.filter(has).length / inCat.length)), n: inCat.length, kind: 'category' };
+  return { rate: Math.min(0.9, Math.max(0.01, all.filter(has).length / Math.max(1, all.length))), n: all.length, kind: 'all' };
+}
+
+const ageDaysOf = (asOf: string, listedAt: string | null): number | null => ageDays(asOf, listedAt);
+
+/** The farm's arithmetic: what a position costs, what a launch would be worth to it, and the verdict that follows. */
+export interface Economics {
+  capital_usd: number;
+  odds_pct: number;
+  allocation_pct: number;
+  expected_usd: number;
+  gas_month_usd: number;
+  hours_month: number;
+  net_per_hour_usd: number;
+  verdict: 'farm it' | 'watch' | 'skip';
+  line: string;
+}
+
+export function economics(p: Protocol, b: Break, odds: OddsBasis): Economics {
+  const capital = 10_000; // one reference position for every row, so the verdict compares opportunities, not protocol size
+  const allocation = 8; // per cent of the launched token's value a points season usually hands to users
+  const ratio = b.implied / Math.max(1, p.tvl_usd);
+  const expected = capital * (odds.rate * (allocation / 100) * ratio);
+  const hours = p.category === 'Dexs' || p.category === 'Derivatives' ? 3 : p.category === 'Lending' ? 1 : 0.6;
+  const gas = 6;
+  const net = (expected - gas) / Math.max(0.2, hours);
+  const verdict: Economics['verdict'] = 'watch';
+  return {
+    capital_usd: capital,
+    odds_pct: Math.round(odds.rate * 1000) / 10,
+    allocation_pct: allocation,
+    expected_usd: Math.round(expected),
+    gas_month_usd: gas,
+    hours_month: hours,
+    net_per_hour_usd: Math.round(net * 10) / 10,
+    verdict,
+    line: `$${capital.toLocaleString('en-US')} of capital at ${Math.round(odds.rate * 1000) / 10}% odds, a ${allocation}% user allocation and an implied ${ratio.toFixed(2)}× TVL pays $${Math.round(expected)} if the token lands; ${hours} hours a month and $${gas} of gas leave $${Math.round(net * 10) / 10} an hour of work.`,
+  };
+}
+
 export interface Row {
   rank: number;
   slug: string;
@@ -185,6 +330,13 @@ export interface Row {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
+  odds_pct: number;
+  odds_basis: string;
+  verdict: string;
+  net_per_hour_usd: number;
+  farm_line: string;
   why: string;
   model: { version: string; category_multiple: number; growth_pct: number; growth_multiplier: number; maturity_multiplier: number; chain_multiplier: number; base_usd: number; peers_n: number; peers_kind: 'measured' | 'stated' };
   farm_steps: string[];
@@ -214,7 +366,18 @@ export function buildBoard(snapshot: Snapshot): Board {
   for (const p of early) chosen.set(p.slug, p);
 
   const peers = peerMedians(snapshot);
-  const scored = [...chosen.values()].map((p) => ({ p, b: implied(p, snapshot.as_of, peers) }));
+  const cal = calibrate(snapshot);
+  const scored = [...chosen.values()].map((p) => {
+    const b = implied(p, snapshot.as_of, peers);
+    const odds = tokenOdds(p, snapshot, b.ageDays);
+    const eco = economics(p, b, odds);
+    const band = priceBand(snapshot, p);
+    return { p, b, odds, eco, band };
+  });
+  // The verdict is the money, not the rank: $150 an hour of work is worth it, under $40 is not.
+  for (const row of scored) {
+    row.eco.verdict = row.eco.net_per_hour_usd >= 150 ? 'farm it' : row.eco.net_per_hour_usd >= 40 ? 'watch' : 'skip';
+  }
   scored.sort((x, y) => y.b.implied - x.b.implied || (x.p.slug < y.p.slug ? -1 : x.p.slug > y.p.slug ? 1 : 0));
   const rows = scored.map((s, i) => ({
     rank: i + 1,
@@ -231,6 +394,13 @@ export function buildBoard(snapshot: Snapshot): Board {
     token_status: 'pre-token' as const,
     age_days: s.b.ageDays,
     implied_value_usd: s.b.implied,
+    implied_low_usd: Math.max(1, Math.round(s.p.tvl_usd * s.band.low)),
+    implied_high_usd: Math.max(1, Math.round(s.p.tvl_usd * s.band.high)),
+    odds_pct: s.eco.odds_pct,
+    odds_basis: `${Math.round(s.odds.rate * 1000) / 10}% of ${s.odds.n} ${s.odds.kind === 'category' ? (s.p.category ?? 'uncategorised') + ' protocols' : 'protocols on the snapshot'}`,
+    verdict: s.eco.verdict,
+    net_per_hour_usd: s.eco.net_per_hour_usd,
+    farm_line: s.eco.line,
     why: whySentence(s.p, s.b, i + 1),
     model: {
       version: MODEL_VERSION,
@@ -435,6 +605,7 @@ export interface RadarData {
   early_size: number;
   live_size: number;
   protocol_count: number;
+  calibration: Calibration;
   constants: Record<string, number>;
   rows: unknown[];
   live: unknown[];
@@ -451,6 +622,7 @@ export function dataScript(board: Board, snapshot: Snapshot): string {
     early_size: board.early_size,
     live_size: board.live_size,
     protocol_count: snapshot.protocols.length,
+    calibration: calibrate(snapshot),
     constants: {
       growth_weight: GROWTH_WEIGHT,
       growth_floor: GROWTH_FLOOR,
@@ -473,6 +645,13 @@ export function dataScript(board: Board, snapshot: Snapshot): string {
       listed_at: r.listed_at,
       age_days: r.age_days,
       implied_value_usd: r.implied_value_usd,
+      implied_low_usd: r.implied_low_usd,
+      implied_high_usd: r.implied_high_usd,
+      odds_pct: r.odds_pct,
+      odds_basis: r.odds_basis,
+      verdict: r.verdict,
+      net_per_hour_usd: r.net_per_hour_usd,
+      farm_line: r.farm_line,
       why: r.why,
       model: r.model,
       farm_steps: r.farm_steps,
