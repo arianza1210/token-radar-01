@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Token Radar — what the next token would be worth</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"></span>
+        <div>
+          <h1>Token Radar</h1>
+          <p class="sub">Protocols whose DefiLlama record carries no token, ranked by what a token would be worth if the record stayed as it is.</p>
+        </div>
+      </div>
+      <dl class="stamp">
+        <div><dt>snapshot</dt><dd id="as-of">—</dd></div>
+        <div><dt>model</dt><dd id="model-version">—</dd></div>
+        <div><dt>floor</dt><dd id="floor">—</dd></div>
+      </dl>
+    </header>
+
+    <section class="stats" id="stats" aria-label="Radar in one line"></section>
+
+    <section class="controls" aria-label="Filter the board">
+      <label class="search">
+        <span>Search</span>
+        <input id="q" type="search" placeholder="protocol, category or chain" autocomplete="off" />
+      </label>
+      <label>
+        <span>Category</span>
+        <select id="category"><option value="">all categories</option></select>
+      </label>
+      <label>
+        <span>Chain</span>
+        <select id="chain"><option value="">all chains</option></select>
+      </label>
+      <label class="check">
+        <input id="only-watchlist" type="checkbox" />
+        <span>watchlist only</span>
+      </label>
+      <button id="reset" type="button" class="ghost">reset</button>
+      <output id="count" class="count" aria-live="polite"></output>
+    </section>
+
+    <main class="split">
+      <section class="board" aria-label="Ranked board">
+        <table id="table">
+          <thead>
+            <tr>
+              <th class="num">#</th>
+              <th>Protocol</th>
+              <th class="num">TVL</th>
+              <th class="num">7d</th>
+              <th class="num">Implied</th>
+              <th class="num">×TVL</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p class="empty" id="empty" hidden>Nothing matches this filter. Clear the search or pick another category.</p>
+      </section>
+
+      <aside class="detail" id="detail" aria-label="Protocol detail">
+        <p class="pick">Pick a row to see how its number was built and what to do about it.</p>
+      </aside>
+    </main>
+
+    <section class="method" aria-label="The model">
+      <h2>How a number is built</h2>
+      <p class="formula" id="formula">implied = TVL × category multiple × growth × maturity × chains</p>
+      <ul class="notes" id="notes"></ul>
+    </section>
+
+    <section class="live" aria-label="Protocols that already trade">
+      <h2>Already trading</h2>
+      <p class="hint">A token's own market cap is the market's claim, not this model's, so these sit apart from the board.</p>
+      <table>
+        <thead><tr><th>Protocol</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">MC/TVL</th></tr></thead>
+        <tbody id="live-rows"></tbody>
+      </table>
+    </section>
+
+    <footer class="foot">
+      <p>
+        The board is a claim about what a token would be worth, not a prediction that one is issued, and not advice.
+        A protocol here records no token on DefiLlama; it may still have one the record does not carry.
+      </p>
+    </footer>
+
+    <script src="../data.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

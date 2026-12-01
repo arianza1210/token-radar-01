@@ -1,0 +1,263 @@
+// Token Radar's page: it reads window.RADAR, which main.ts writes as data.js beside dashboard/.
+// Everything it shows comes from that one object — the board, the factors behind each number, the farm
+// plan and the live-token table. No network, no framework, no request after the first paint.
+
+(function () {
+  var DATA = window.RADAR;
+  if (!DATA) return;
+
+  // ---------------------------------------------------------------- formatting
+
+  function usd(n) {
+    if (n === null || n === undefined) return '—';
+    if (n >= 1e12) return '$' + (n / 1e12).toFixed(2) + 'T';
+    if (n >= 1e9) return '$' + (n / 1e9).toFixed(n >= 1e10 ? 1 : 2) + 'B';
+    if (n >= 1e6) return '$' + (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + 'M';
+    if (n >= 1e3) return '$' + Math.round(n / 1e3) + 'k';
+    return '$' + Math.round(n);
+  }
+  function exact(n) {
+    return '$' + Math.round(n).toLocaleString('en-US');
+  }
+  function pct(n) {
+    if (n === null || n === undefined) return '—';
+    return (n > 0 ? '+' : '') + n.toFixed(1) + '%';
+  }
+  function trend(n) {
+    if (n === null || n === undefined) return 'flat';
+    return n > 0.05 ? 'up' : n < -0.05 ? 'down' : 'flat';
+  }
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // ---------------------------------------------------------------- header and stats
+
+  document.getElementById('as-of').textContent = DATA.as_of;
+  document.getElementById('model-version').textContent = DATA.model_version;
+  document.getElementById('floor').textContent = usd(DATA.floor_usd);
+
+  var top = DATA.rows[0];
+  var total = DATA.rows.reduce(function (sum, r) { return sum + r.implied_value_usd; }, 0);
+  var watch = DATA.rows.filter(function (r) { return r.rank <= DATA.rows.length; });
+  var cards = [
+    ['protocols scanned', DATA.protocol_count, 'every protocol DefiLlama tracks at or above $5M of TVL'],
+    ['on the watchlist', DATA.watchlist_size, 'no token recorded, at or above the $50M floor'],
+    ['rows ranked', DATA.board_size, DATA.early_size + ' of them below the floor, found by the radar'],
+    ['largest implied value', top ? usd(top.implied_value_usd) : '—', top ? top.name : ''],
+    ['whole board', usd(total), 'the sum of every implied value, a claim not a forecast'],
+    ['already trading', DATA.live_size, 'shown apart: their value is the market\'s'],
+  ];
+  var stats = document.getElementById('stats');
+  cards.forEach(function (c) {
+    var box = el('div', 'stat');
+    box.appendChild(el('span', null, c[0]));
+    box.appendChild(el('b', null, typeof c[1] === 'number' ? String(c[1]) : c[1]));
+    box.appendChild(el('small', null, c[2]));
+    stats.appendChild(box);
+  });
+
+  // ---------------------------------------------------------------- the filter inputs
+
+  var categories = {};
+  var chains = {};
+  DATA.rows.forEach(function (r) {
+    if (r.category) categories[r.category] = (categories[r.category] || 0) + 1;
+    (r.chains || []).forEach(function (ch) { chains[ch] = (chains[ch] || 0) + 1; });
+  });
+  function fill(select, counts, all) {
+    Object.keys(counts)
+      .sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); })
+      .forEach(function (name) {
+        var option = el('option', null, name + ' · ' + counts[name]);
+        option.value = name;
+        select.appendChild(option);
+      });
+  }
+  fill(document.getElementById('category'), categories);
+  fill(document.getElementById('chain'), chains);
+
+  var q = document.getElementById('q');
+  var category = document.getElementById('category');
+  var chain = document.getElementById('chain');
+  var onlyWatchlist = document.getElementById('only-watchlist');
+  var body = document.getElementById('rows');
+  var empty = document.getElementById('empty');
+  var count = document.getElementById('count');
+  var maxImplied = DATA.rows[0] ? DATA.rows[0].implied_value_usd : 1;
+  var watchlist = {};
+  DATA.rows.forEach(function (r) { if (r.tvl_usd >= DATA.floor_usd) watchlist[r.slug] = true; });
+
+  var active = null;
+
+  function matches(row) {
+    if (onlyWatchlist.checked && row.tvl_usd < DATA.floor_usd) return false;
+    if (category.value && row.category !== category.value) return false;
+    if (chain.value && (row.chains || []).indexOf(chain.value) === -1) return false;
+    var needle = q.value.trim().toLowerCase();
+    if (!needle) return true;
+    var hay = (row.name + ' ' + (row.category || '') + ' ' + (row.chains || []).join(' ')).toLowerCase();
+    return hay.indexOf(needle) !== -1;
+  }
+
+  function draw() {
+    var shown = 0;
+    body.textContent = '';
+    var fragment = document.createDocumentFragment();
+    DATA.rows.forEach(function (row) {
+      if (!matches(row)) return;
+      shown += 1;
+      var tr = el('tr');
+      tr.dataset.slug = row.slug;
+      if (active === row.slug) tr.className = 'is-active';
+
+      tr.appendChild(el('td', 'rank', String(row.rank)));
+
+      var name = el('td', 'name');
+      name.appendChild(el('b', null, row.name));
+      var chips = el('div', 'chips');
+      if (row.category) chips.appendChild(el('span', 'chip cat', row.category));
+      (row.chains || []).slice(0, 3).forEach(function (ch) { chips.appendChild(el('span', 'chip', ch)); });
+      if ((row.chains || []).length > 3) chips.appendChild(el('span', 'chip', '+' + ((row.chains || []).length - 3)));
+      name.appendChild(chips);
+      tr.appendChild(name);
+
+      tr.appendChild(el('td', 'num', usd(row.tvl_usd)));
+      tr.appendChild(el('td', 'num ' + trend(row.change_7d), pct(row.change_7d)));
+
+      var value = el('td', 'num');
+      value.appendChild(el('div', 'value', usd(row.implied_value_usd)));
+      var bar = el('div', 'bar');
+      var fillBar = el('i');
+      fillBar.style.width = Math.max(2, Math.round((row.implied_value_usd / maxImplied) * 100)) + '%';
+      bar.appendChild(fillBar);
+      value.appendChild(bar);
+      tr.appendChild(value);
+
+      var multiple = row.tvl_usd > 0 ? row.implied_value_usd / row.tvl_usd : 0;
+      tr.appendChild(el('td', 'num mult', multiple.toFixed(2) + '×'));
+
+      tr.addEventListener('click', function () { show(row, tr); });
+      fragment.appendChild(tr);
+    });
+    body.appendChild(fragment);
+    empty.hidden = shown !== 0;
+    count.textContent = shown + ' of ' + DATA.rows.length + ' rows';
+  }
+
+  // ---------------------------------------------------------------- the detail panel
+
+  function factor(label, ratio, text) {
+    var li = el('li');
+    li.appendChild(el('span', null, label));
+    var track = el('div', 'track');
+    var fillBar = el('i');
+    fillBar.style.width = Math.max(2, Math.min(100, Math.round(ratio * 100))) + '%';
+    track.appendChild(fillBar);
+    li.appendChild(track);
+    li.appendChild(el('b', null, text));
+    return li;
+  }
+
+  function show(row, tr) {
+    active = row.slug;
+    Array.prototype.forEach.call(body.querySelectorAll('tr'), function (node) {
+      node.classList.toggle('is-active', node.dataset.slug === row.slug);
+    });
+    var panel = document.getElementById('detail');
+    panel.textContent = '';
+
+    panel.appendChild(el('div', 'kicker', 'rank ' + row.rank + ' · ' + (row.category || 'uncategorised')));
+    panel.appendChild(el('h3', null, row.name));
+
+    var big = el('div', 'big', usd(row.implied_value_usd));
+    big.appendChild(el('small', null, ' implied value'));
+    panel.appendChild(big);
+
+    var m = row.model;
+    var factors = el('ul', 'factors');
+    factors.appendChild(factor('category', m.category_multiple / 1.4, m.category_multiple.toFixed(2) + '×'));
+    factors.appendChild(factor('7-day growth', (m.growth_multiplier - 0.83) / 0.5, m.growth_multiplier.toFixed(2) + '×'));
+    factors.appendChild(factor('maturity', (m.maturity_multiplier - 0.55) / 0.45, m.maturity_multiplier.toFixed(2) + '×'));
+    factors.appendChild(factor('chains', m.chain_multiplier - 1, m.chain_multiplier.toFixed(2) + '×'));
+    panel.appendChild(factors);
+
+    var eq = el('div', 'equation');
+    eq.innerHTML =
+      'TVL <b>' + exact(row.tvl_usd) + '</b> × category <b>' + m.category_multiple.toFixed(2) + '</b> × growth <b>' +
+      m.growth_multiplier.toFixed(2) + '</b> × maturity <b>' + m.maturity_multiplier.toFixed(2) + '</b> × chains <b>' +
+      m.chain_multiplier.toFixed(2) + '</b> = <b>' + exact(row.implied_value_usd) + '</b>';
+    panel.appendChild(eq);
+
+    var facts = el('dl', 'facts');
+    function fact(label, value) {
+      var box = el('div');
+      box.appendChild(el('dt', null, label));
+      box.appendChild(el('dd', null, value));
+      facts.appendChild(box);
+    }
+    fact('TVL', usd(row.tvl_usd));
+    fact('7-day change', pct(row.change_7d));
+    fact('first tracked', row.listed_at || 'unrecorded');
+    fact('age', row.age_days === null ? 'unknown' : row.age_days + ' days');
+    fact('chains', (row.chains || []).join(', ') || '—');
+    fact('token record', 'no token recorded');
+    panel.appendChild(facts);
+
+    var heading = el('h2', null, 'Farm it');
+    heading.style.marginTop = '18px';
+    panel.appendChild(heading);
+    var steps = el('ol', 'steps');
+    (row.farm_steps || []).forEach(function (step) { steps.appendChild(el('li', null, step)); });
+    panel.appendChild(steps);
+  }
+
+  // ---------------------------------------------------------------- the method and the live table
+
+  var notes = [
+    'The model reads only the snapshot\'s ten fields and never special-cases a protocol name: the same function scores every row.',
+    'Category multiple: what a token in that business trades at, as a multiple of the TVL it secures (chain 1.4, CDP 0.42, derivatives and perps 0.40, DEXs 0.34, lending 0.30, RWA 0.26, yield 0.20, risk curators 0.18, allocators 0.16, staking pools and wrappers 0.08 to 0.12).',
+    'Growth: the seven-day TVL change, clamped to −50 to +100 per cent, counted at a third of its weight, so a hot week lifts a row without letting one print a number.',
+    'Maturity: 0.55 at the protocol\'s first day to 1.00 at four years, because a protocol that has held TVL through a cycle is worth more per dollar than one tracked last month.',
+    'Chains: 1.00 on one chain, +0.04 a chain up to 1.16, because the same TVL is less fragile when it is spread.',
+    'The board carries the whole watchlist as its floor and every pre-token protocol below the $50M floor it can rank, which is where a launch is cheapest to find.',
+    'A protocol here records no token on DefiLlama; that is not proof it has none. Its implied value is this page\'s claim, and every constant above is in data.js so a reader can argue with it.',
+  ];
+  var noteList = document.getElementById('notes');
+  notes.forEach(function (text) { noteList.appendChild(el('li', null, text)); });
+
+  var liveBody = document.getElementById('live-rows');
+  (DATA.live || []).slice(0, 12).forEach(function (row) {
+    var tr = el('tr');
+    tr.appendChild(el('td', 'name', row.name + (row.symbol ? ' · ' + row.symbol : '')));
+    tr.appendChild(el('td', 'num', usd(row.tvl_usd)));
+    tr.appendChild(el('td', 'num', usd(row.mcap_usd)));
+    var ratio = row.tvl_usd > 0 && row.mcap_usd ? row.mcap_usd / row.tvl_usd : null;
+    tr.appendChild(el('td', 'num', ratio === null ? '—' : ratio.toFixed(2) + '×'));
+    liveBody.appendChild(tr);
+  });
+
+  // ---------------------------------------------------------------- wiring
+
+  [q, category, chain, onlyWatchlist].forEach(function (node) {
+    node.addEventListener('input', draw);
+    node.addEventListener('change', draw);
+  });
+  document.getElementById('reset').addEventListener('click', function () {
+    q.value = '';
+    category.value = '';
+    chain.value = '';
+    onlyWatchlist.checked = false;
+    active = null;
+    document.getElementById('detail').textContent = '';
+    var hint = el('p', 'pick', 'Pick a row to see how its number was built and what to do about it.');
+    document.getElementById('detail').appendChild(hint);
+    draw();
+  });
+
+  draw();
+  if (DATA.rows.length > 0) show(DATA.rows[0], null);
+})();
