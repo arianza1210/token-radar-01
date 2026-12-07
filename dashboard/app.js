@@ -77,6 +77,73 @@
     stats.appendChild(box);
   });
 
+  // ---------------------------------------------------------------- panels A, B and C, under the KPI strip
+
+  (function drawPanels() {
+    var A = DATA.accounting;
+    var B = DATA.holdout;
+    var C = DATA.coverage;
+    if (!A || !B || !C) {
+      document.getElementById('audit').hidden = true;
+      return;
+    }
+    document.getElementById('accounting-sentence').textContent =
+      A.sentence + (A.adds_up ? ' · the parts add to ' + A.total : ' · the parts do not add up');
+
+    var stack = document.getElementById('stack');
+    var lead = document.getElementById('legend-lead');
+    var aside = document.getElementById('legend-aside');
+    var zero = [];
+    A.entries.forEach(function (e) {
+      if (e.count > 0) {
+        var seg = el('i', 'seg');
+        seg.dataset.key = e.key;
+        seg.style.width = (e.count / A.total) * 100 + '%';
+        seg.title = e.count + ' ' + e.short;
+        stack.appendChild(seg);
+      } else if (e.key !== 'ranked' && e.key !== 'token_live') {
+        zero.push(e.count + ' ' + e.short);
+        return;
+      }
+      var li = el('li');
+      li.dataset.key = e.key;
+      var sw = el('i', 'sw');
+      sw.dataset.key = e.key;
+      li.appendChild(sw);
+      li.appendChild(el('b', null, String(e.count)));
+      li.appendChild(el('span', null, e.label));
+      (e.key === 'ranked' || e.key === 'token_live' ? lead : aside).appendChild(li);
+    });
+    if (zero.length > 0) aside.appendChild(el('li', 'zero', zero.join(' · ')));
+    document.getElementById('aside-count').textContent = 'set aside · ' + A.set_aside;
+    stack.setAttribute('aria-label', A.sentence);
+
+    document.getElementById('holdout-label').textContent = B.label;
+    var columns = B.buckets.concat([{ label: 'overall', n: B.overall_n, median_ape_pct: B.overall_median_pct }]);
+    var head = document.createElement('tr');
+    head.appendChild(el('th', 'corner', 'bucket'));
+    columns.forEach(function (c) { head.appendChild(el('th', 'num', c.label)); });
+    document.querySelector('#holdout thead').appendChild(head);
+    var body = document.querySelector('#holdout tbody');
+    [
+      ['n', function (c) { return String(c.n); }],
+      ['median |APE|', function (c) { return c.n < 3 || c.median_ape_pct === null ? '—' : c.median_ape_pct.toFixed(1) + '%'; }],
+    ].forEach(function (line, i) {
+      var tr = el('tr');
+      if (i === 1) tr.className = 'err-line';
+      var th = el('th', null, line[0]);
+      th.setAttribute('scope', 'row');
+      tr.appendChild(th);
+      columns.forEach(function (c) { tr.appendChild(el('td', 'num', line[1](c))); });
+      body.appendChild(tr);
+    });
+    document.getElementById('holdout-note').textContent =
+      B.fitted_on + ' fitted, ' + B.scored_on + ' scored · ' + B.note;
+
+    document.getElementById('coverage-line').textContent = C.line;
+    document.getElementById('coverage-note').textContent = C.note;
+  })();
+
   // ---------------------------------------------------------------- the hero strip
 
   (function drawHero() {

@@ -26,6 +26,39 @@
 
     <section class="stats" id="stats" aria-label="Radar in one line"></section>
 
+    <section class="audit" id="audit" aria-label="Accounting for every protocol, the model's hold-out error and what its range covers">
+      <div class="panel" id="panel-a">
+        <div class="panel-head">
+          <h2>Protocol accounting</h2>
+          <p class="lede" id="accounting-sentence">—</p>
+        </div>
+        <div class="stack" id="stack" role="img" aria-label="Every protocol in the snapshot, split by what the radar did with it"></div>
+        <ul class="legend" id="legend-lead"></ul>
+        <div class="legend-row">
+          <span class="grp" id="aside-count">set aside</span>
+          <ul class="legend" id="legend-aside"></ul>
+        </div>
+      </div>
+
+      <div class="panel" id="panel-b">
+        <div class="panel-head">
+          <h2>Value model, validated</h2>
+          <p class="lede" id="holdout-label">—</p>
+        </div>
+        <table class="holdout" id="holdout">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+        <p class="foot-note" id="holdout-note"></p>
+      </div>
+
+      <div class="panel wide" id="panel-c">
+        <h2>Range honesty</h2>
+        <p class="cover" id="coverage-line">—</p>
+        <p class="foot-note" id="coverage-note"></p>
+      </div>
+    </section>
+
     <section class="controls" aria-label="Filter the board">
       <label class="search">
         <span>Search</span>

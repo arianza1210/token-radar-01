@@ -90,9 +90,9 @@ export interface PeerStats {
   n: number;
 }
 
-export function peerMedians(snapshot: Snapshot): Map<string, PeerStats> {
+export function peerMediansOf(protocols: Protocol[]): Map<string, PeerStats> {
   const by = new Map<string, number[]>();
-  for (const p of snapshot.protocols) {
+  for (const p of protocols) {
     if (p.mcap_usd === null || p.mcap_usd <= 0 || p.tvl_usd <= 0 || p.category === null) continue;
     const ratio = p.mcap_usd / p.tvl_usd;
     if (!Number.isFinite(ratio) || ratio <= 0) continue;
@@ -108,6 +108,10 @@ export function peerMedians(snapshot: Snapshot): Map<string, PeerStats> {
     out.set(category, { median: Math.min(1.5, Math.max(0.05, mid)), n: sorted.length });
   }
   return out;
+}
+
+export function peerMedians(snapshot: Snapshot): Map<string, PeerStats> {
+  return peerMediansOf(snapshot.protocols);
 }
 
 export function categoryMultiple(p: Protocol, peers: Map<string, PeerStats>): number {
@@ -238,24 +242,202 @@ export interface Band {
   kind: 'category' | 'market';
 }
 
+const ratioOf = (x: Protocol): number => x.mcap_usd! / x.tvl_usd;
+const tvlRatioList = (list: Protocol[]): number[] =>
+  list.filter((x) => (x.mcap_usd ?? 0) > 0 && x.tvl_usd > 0).map(ratioOf).sort((a, b) => a - b);
+const quartiles = (list: number[]): { low: number; high: number } => {
+  const at = (q: number): number => list[Math.min(list.length - 1, Math.max(0, Math.floor(q * (list.length - 1))))]!;
+  return { low: at(0.25), high: at(0.75) };
+};
+
 export function priceBand(snapshot: Snapshot, p: Protocol): Band {
-  const ratios = (list: Protocol[]): number[] =>
-    list
-      .filter((x) => (x.mcap_usd ?? 0) > 0 && x.tvl_usd > 0)
-      .map((x) => x.mcap_usd! / x.tvl_usd)
-      .sort((a, b) => a - b);
-  const quart = (list: number[]): { low: number; high: number } => {
-    const at = (q: number): number => list[Math.min(list.length - 1, Math.max(0, Math.floor(q * (list.length - 1))))]!;
-    return { low: at(0.25), high: at(0.75) };
-  };
-  const inCat = ratios(snapshot.protocols.filter((x) => x.category === p.category));
+  const inCat = tvlRatioList(snapshot.protocols.filter((x) => x.category === p.category));
   if (inCat.length >= 8) {
-    const q = quart(inCat);
+    const q = quartiles(inCat);
     return { low: q.low, high: q.high, n: inCat.length, kind: 'category' };
   }
-  const all = ratios(snapshot.protocols);
-  const q = quart(all);
+  const all = tvlRatioList(snapshot.protocols);
+  const q = quartiles(all);
   return { low: q.low, high: q.high, n: all.length, kind: 'market' };
+}
+
+function median(list: number[]): number {
+  const sorted = list.slice().sort((a, b) => a - b);
+  const n = sorted.length;
+  if (n === 0) return Number.NaN;
+  return n % 2 === 1 ? sorted[(n - 1) / 2]! : (sorted[n / 2 - 1]! + sorted[n / 2]!) / 2;
+}
+
+/**
+ * Panel A: every protocol in the snapshot, in one ledger whose parts add up to the whole.
+ *
+ * A protocol is ranked when the board carries it; otherwise a token in its record makes it token live; otherwise it
+ * is set aside for the first reason that applies, in this order: CEX, bridge category, a wrapped, staked or bridged
+ * product, no TVL, below the snapshot's $5M cut, below the floor and past the board's row cut, and finally a product
+ * of a parent protocol that already trades — the only exclusion the watchlist rule has left at that point.
+ */
+export interface LedgerEntry {
+  key: string;
+  short: string;
+  label: string;
+  count: number;
+}
+
+export interface Accounting {
+  total: number;
+  ranked: number;
+  token_live: number;
+  set_aside: number;
+  entries: LedgerEntry[];
+  sums_to: number;
+  adds_up: boolean;
+  sentence: string;
+}
+
+const BRIDGE_CATEGORIES = new Set(['Bridge', 'Canonical Bridge', 'Cross Chain Bridge']);
+const STAKED_CATEGORIES = new Set(['Liquid Staking', 'Liquid Restaking', 'Restaked BTC']);
+const WRAPPED_WORD = /\b(wrapped|staked|staking)\b/i;
+const EXCHANGE_NAME = /^(binance|coinbase|bybit|kraken|bitget|okx|bitfinex|gemini)/i;
+const SNAPSHOT_CUT_USD = 5_000_000;
+
+function setAsideReason(p: Protocol, floorUsd: number): string {
+  if (p.category === 'CEX' || EXCHANGE_NAME.test(p.name)) return 'cex';
+  if (p.category !== null && BRIDGE_CATEGORIES.has(p.category)) return 'bridge';
+  if ((p.category !== null && STAKED_CATEGORIES.has(p.category)) || WRAPPED_WORD.test(p.name) || VERSIONED.test(p.name)) return 'wrapped';
+  if (!(p.tvl_usd > 0)) return 'no_tvl';
+  if (p.tvl_usd < SNAPSHOT_CUT_USD) return 'below_cut';
+  if (p.tvl_usd < floorUsd) return 'board_cut';
+  return 'parent';
+}
+
+export function accounting(snapshot: Snapshot, board: Board): Accounting {
+  const ranked = new Set(board.rows.map((r) => r.slug));
+  const counts = new Map<string, number>();
+  for (const p of snapshot.protocols) {
+    const key = ranked.has(p.slug) ? 'ranked' : recordsNoToken(p) ? setAsideReason(p, snapshot.floor_usd) : 'token_live';
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const entry = (key: string, short: string, label: string): LedgerEntry => ({ key, short, label, count: counts.get(key) ?? 0 });
+  const entries: LedgerEntry[] = [
+    entry('ranked', 'ranked', 'ranked · pre-token, on the board'),
+    entry('token_live', 'token live', 'token live · a token already trades'),
+    entry('wrapped', 'wrapped/staked/bridged', 'wrapped, staked or bridged product'),
+    entry('bridge', 'bridge category', 'bridge category'),
+    entry('cex', 'CEX', 'CEX'),
+    entry('parent', 'parent product', 'child of a parent that trades'),
+    entry('board_cut', 'past the row cut', `below the floor, past the ${EARLY_ROWS}-row cut`),
+    entry('no_tvl', 'no TVL', 'no TVL'),
+    entry('below_cut', 'below $5M', 'below the $5M cut'),
+  ];
+  const total = snapshot.protocols.length;
+  const rankedN = counts.get('ranked') ?? 0;
+  const liveN = counts.get('token_live') ?? 0;
+  const sumsTo = entries.reduce((sum, e) => sum + e.count, 0);
+  return {
+    total,
+    ranked: rankedN,
+    token_live: liveN,
+    set_aside: total - rankedN - liveN,
+    entries,
+    sums_to: sumsTo,
+    adds_up: sumsTo === total,
+    sentence: `${total} protocols · ${rankedN} ranked · ${liveN} token live · ${total - rankedN - liveN} set aside`,
+  };
+}
+
+/**
+ * Panel B: the model's own out-of-sample error. The token-live protocols are split in two by a hash of the slug, the
+ * category multiples are fitted on one half, and the other half is predicted with them and scored on |implied/mcap − 1|.
+ */
+export interface HoldoutBucket {
+  label: string;
+  n: number;
+  median_ape_pct: number | null;
+}
+
+export interface Holdout {
+  fitted_on: number;
+  scored_on: number;
+  fitted_categories: number;
+  measured_on: number;
+  buckets: HoldoutBucket[];
+  overall_n: number;
+  overall_median_pct: number | null;
+  label: string;
+  note: string;
+}
+
+/** FNV-1a over the slug: a deterministic half-split that never looks at the figures it is scoring. */
+function slugHash(slug: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < slug.length; i++) {
+    h ^= slug.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function holdout(snapshot: Snapshot): Holdout {
+  const pairs = snapshot.protocols.filter((p) => (p.mcap_usd ?? 0) > 0 && p.tvl_usd > 0);
+  const fit = pairs.filter((p) => slugHash(p.slug) % 2 === 0);
+  const score = pairs.filter((p) => slugHash(p.slug) % 2 === 1);
+  const peers = peerMediansOf(fit);
+  const scored = score
+    .map((p) => {
+      const value = implied(p, snapshot.as_of, peers).implied;
+      return { tvl: p.tvl_usd, ape: Math.abs(value / (p.mcap_usd as number) - 1) * 100, measured: p.category !== null && peers.has(p.category) };
+    })
+    .sort((a, b) => b.tvl - a.tvl);
+  const bucket = (label: string, list: typeof scored): HoldoutBucket => {
+    const n = list.length;
+    return { label, n, median_ape_pct: n < 3 ? null : round(median(list.map((r) => r.ape)), 1) };
+  };
+  const measuredOn = scored.filter((r) => r.measured).length;
+  return {
+    fitted_on: fit.length,
+    scored_on: scored.length,
+    fitted_categories: peers.size,
+    measured_on: measuredOn,
+    buckets: [bucket('top 20 by TVL', scored.slice(0, 20)), bucket('next 40', scored.slice(20, 60)), bucket('rest', scored.slice(60))],
+    overall_n: scored.length,
+    overall_median_pct: scored.length < 3 ? null : round(median(scored.map((r) => r.ape)), 1),
+    label: 'hold-out: multiples fitted on half the live protocols, scored on the other half',
+    note: `${measuredOn} on a measured multiple, ${scored.length - measuredOn} on the stated table · error is |implied/mcap − 1|.`,
+  };
+}
+
+/**
+ * Panel C: what the shown range actually covers. Every live protocol is scored against the band its own row would show,
+ * with itself left out of the peers, so the measurement is not helped by the protocol's own ratio.
+ */
+export interface Coverage {
+  claimed_pct: number;
+  measured_pct: number | null;
+  inside: number;
+  measured_on: number;
+  line: string;
+  note: string;
+}
+
+export function rangeCoverage(snapshot: Snapshot): Coverage {
+  const live = snapshot.protocols.filter((p) => (p.mcap_usd ?? 0) > 0 && p.tvl_usd > 0);
+  let inside = 0;
+  for (const p of live) {
+    const peersSame = tvlRatioList(snapshot.protocols.filter((x) => x.slug !== p.slug && x.category === p.category));
+    const band = peersSame.length + 1 >= 8 ? quartiles(peersSame) : quartiles(tvlRatioList(snapshot.protocols.filter((x) => x.slug !== p.slug)));
+    const r = ratioOf(p);
+    if (r >= band.low && r <= band.high) inside += 1;
+  }
+  const claimed = 50;
+  const measured = live.length === 0 ? null : round((inside / live.length) * 100, 1);
+  return {
+    claimed_pct: claimed,
+    measured_pct: measured,
+    inside,
+    measured_on: live.length,
+    line: `P25–P75 covers ${claimed}% by construction; measured ${measured === null ? '—' : measured + '%'} on ${live.length} live protocols.`,
+    note: 'Each live protocol is scored against the band its own row would show, with itself left out of the peers.',
+  };
 }
 
 /** How often a protocol in this business records a token, and how many protocols that rate was measured on. */
@@ -606,6 +788,9 @@ export interface RadarData {
   live_size: number;
   protocol_count: number;
   calibration: Calibration;
+  accounting: Accounting;
+  holdout: Holdout;
+  coverage: Coverage;
   constants: Record<string, number>;
   rows: unknown[];
   live: unknown[];
@@ -623,6 +808,9 @@ export function dataScript(board: Board, snapshot: Snapshot): string {
     live_size: board.live_size,
     protocol_count: snapshot.protocols.length,
     calibration: calibrate(snapshot),
+    accounting: accounting(snapshot, board),
+    holdout: holdout(snapshot),
+    coverage: rangeCoverage(snapshot),
     constants: {
       growth_weight: GROWTH_WEIGHT,
       growth_floor: GROWTH_FLOOR,
