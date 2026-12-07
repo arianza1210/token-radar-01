@@ -51,16 +51,18 @@
     ['whole board', usd(total), 'the sum of every implied value, a claim not a forecast'],
     ['already trading', DATA.live_size, 'shown apart: their value is the market\'s'],
   ];
-  var cal = DATA.calibration || {};
+  var V = DATA.value || {};
+  var O = DATA.odds || {};
+  var CV = DATA.coverage || {};
   var integrity = document.getElementById('integrity');
   [
     [DATA.protocol_count, 'protocols read'],
-    [DATA.calibration ? DATA.calibration.pairs : '—', 'with a live market cap'],
-    [cal.r2 === undefined ? '—' : cal.r2.toFixed(2), 'fit R²'],
-    [cal.cvR2 === undefined ? '—' : cal.cvR2.toFixed(2), 'held-out R²'],
-    [cal.band === undefined ? '—' : '×' + cal.band.toFixed(1), 'one-sigma band'],
-    [DATA.watchlist_size + '/40', 'watchlist covered'],
+    [DATA.watchlist_covered + '/' + DATA.watchlist_size, 'watchlist covered'],
     [DATA.board_size, 'rows ranked'],
+    [V.out_of_sample_miss === undefined ? '—' : '×' + V.out_of_sample_miss.toFixed(2), 'out-of-sample miss'],
+    [V.kept_count === undefined ? '—' : V.kept_count + ' of ' + V.candidate_count, 'value terms kept'],
+    [O.brier === undefined ? '—' : O.brier.toFixed(3) + ' / ' + O.auc.toFixed(2), 'odds Brier / AUC'],
+    [CV.measured_pct === undefined ? '—' : CV.measured_pct + '%', 'range honesty, 50% claimed'],
   ].forEach(function (pair) {
     var pill = el('span', 'pill ok');
     pill.appendChild(el('b', null, String(pair[0])));
@@ -81,9 +83,9 @@
 
   (function drawPanels() {
     var A = DATA.accounting;
-    var B = DATA.holdout;
+    var V0 = DATA.value;
     var C = DATA.coverage;
-    if (!A || !B || !C) {
+    if (!A || !V0 || !C) {
       document.getElementById('audit').hidden = true;
       return;
     }
@@ -118,27 +120,38 @@
     document.getElementById('aside-count').textContent = 'set aside · ' + A.set_aside;
     stack.setAttribute('aria-label', A.sentence);
 
-    document.getElementById('holdout-label').textContent = B.label;
-    var columns = B.buckets.concat([{ label: 'overall', n: B.overall_n, median_ape_pct: B.overall_median_pct }]);
-    var head = document.createElement('tr');
-    head.appendChild(el('th', 'corner', 'bucket'));
-    columns.forEach(function (c) { head.appendChild(el('th', 'num', c.label)); });
-    document.querySelector('#holdout thead').appendChild(head);
-    var body = document.querySelector('#holdout tbody');
-    [
-      ['n', function (c) { return String(c.n); }],
-      ['median |APE|', function (c) { return c.n < 3 || c.median_ape_pct === null ? '—' : c.median_ape_pct.toFixed(1) + '%'; }],
-    ].forEach(function (line, i) {
-      var tr = el('tr');
-      if (i === 1) tr.className = 'err-line';
-      var th = el('th', null, line[0]);
-      th.setAttribute('scope', 'row');
-      tr.appendChild(th);
-      columns.forEach(function (c) { tr.appendChild(el('td', 'num', line[1](c))); });
-      body.appendChild(tr);
-    });
-    document.getElementById('holdout-note').textContent =
-      B.fitted_on + ' fitted, ' + B.scored_on + ' scored · ' + B.note;
+    var Vm = DATA.value, Od = DATA.odds;
+    function modelTable(tableId, labelId, noteId, rows, cols, label, note) {
+      document.getElementById(labelId).textContent = label;
+      var table = document.getElementById(tableId);
+      var head = document.createElement('tr');
+      head.appendChild(el('th', 'corner', 'term'));
+      cols.forEach(function (c) { head.appendChild(el('th', 'num', c.label)); });
+      table.querySelector('thead').appendChild(head);
+      var body = table.querySelector('tbody');
+      rows.forEach(function (r) {
+        var tr = el('tr');
+        var th = el('th', null, r.label);
+        th.setAttribute('scope', 'row');
+        tr.appendChild(th);
+        cols.forEach(function (c) { tr.appendChild(el('td', 'num', c.value(r))); });
+        if (!r.kept) tr.className = 'dropped';
+        body.appendChild(tr);
+      });
+      document.getElementById(noteId).textContent = note;
+    }
+    modelTable('holdout', 'holdout-label', 'holdout-note', Vm.rows, [
+      { label: 'loo rmse', value: function (r) { return r.loo_rmse.toFixed(4); } },
+      { label: 'walk-fwd miss', value: function (r) { return '×' + r.wf_miss.toFixed(2); } },
+      { label: 'kept', value: function (r) { return r.kept ? 'yes' : 'no'; } },
+    ], 'terms added in order, on ' + Vm.live + ' live protocols',
+      'LOO RMSE of log10(mcap/TVL), lower is better. A term stays only when it cuts the walk-forward miss by ' + (DATA.constants.keep_margin * 100).toFixed(1) + '% without raising the LOO error. Kept: ' + (Vm.kept_labels.length ? Vm.kept_labels.join(', ') : 'the size curve alone') + '.');
+    modelTable('odds', 'odds-label', 'odds-note', Od.rows, [
+      { label: 'brier', value: function (r) { return r.brier.toFixed(4); } },
+      { label: 'auc', value: function (r) { return r.auc.toFixed(3); } },
+      { label: 'kept', value: function (r) { return r.kept ? 'yes' : 'no'; } },
+    ], Od.folds + '-fold on ' + Od.n + ' protocols, ' + Od.positives + ' of them already trading',
+      'Base rate ' + (Od.base_rate * 100).toFixed(1) + '% scores Brier ' + (Od.base_rate * (1 - Od.base_rate)).toFixed(3) + ' on its own. Kept: ' + (Od.kept_labels.length ? Od.kept_labels.join(', ') : 'none') + '. The board multiplies implied value by these odds to reach the farming verdict.');
 
     document.getElementById('coverage-line').textContent = C.line;
     document.getElementById('coverage-note').textContent = C.note;
@@ -319,10 +332,13 @@
 
     var m = row.model;
     var factors = el('ul', 'factors');
-    factors.appendChild(factor('category', m.category_multiple / 1.4, m.category_multiple.toFixed(2) + '×'));
-    factors.appendChild(factor('7-day growth', (m.growth_multiplier - 0.83) / 0.5, m.growth_multiplier.toFixed(2) + '×'));
-    factors.appendChild(factor('maturity', (m.maturity_multiplier - 0.55) / 0.45, m.maturity_multiplier.toFixed(2) + '×'));
-    factors.appendChild(factor('chains', m.chain_multiplier - 1, m.chain_multiplier.toFixed(2) + '×'));
+    var sizeLabel = m.size ? 'size curve at log10 TVL ' + m.size.x1.toFixed(2) : 'size curve';
+    factors.appendChild(factor('multiple', Math.min(1, Math.max(0, (m.yhat + 3) / 6)), (m.multiple < 0.1 ? (m.multiple * 100).toFixed(1) + '¢' : m.multiple.toFixed(2) + '×') + ' per $1 of TVL'));
+    factors.appendChild(factor(sizeLabel, 0.6, '10^(' + m.size.a.toFixed(2) + ' ' + (m.size.b < 0 ? '−' : '+') + ' ' + Math.abs(m.size.b).toFixed(2) + '·x)'));
+    (m.terms || []).forEach(function (t) {
+      factors.appendChild(factor(t.label || t.key, 0.7, (t.shift >= 0 ? '+' : '') + Number(t.shift).toFixed(3) + ' in log10'));
+    });
+    factors.appendChild(factor('token odds', m.odds || 0, ((m.odds * 100).toFixed(1)) + '% from the fitted model'));
     panel.appendChild(factors);
 
     var oddsLine = el('p', 'evidence', 'Odds of a token: ' + row.odds_pct.toFixed(1) + '% — measured on ' + row.odds_basis + '. The band is the middle half of what the market pays per dollar of TVL in ' + (row.category || 'this business') + ': ' + usd(row.implied_low_usd) + ' to ' + usd(row.implied_high_usd) + '.');
@@ -338,10 +354,11 @@
     panel.appendChild(evidence);
 
     var eq = el('div', 'equation');
+    var curve = m.size ? '10^(' + m.size.a.toFixed(2) + ' ' + (m.size.b < 0 ? '−' : '+') + ' ' + Math.abs(m.size.b).toFixed(2) + '×log10 TVL)' : 'the size curve';
     eq.innerHTML =
-      'TVL <b>' + exact(row.tvl_usd) + '</b> × category <b>' + m.category_multiple.toFixed(2) + '</b> × growth <b>' +
-      m.growth_multiplier.toFixed(2) + '</b> × maturity <b>' + m.maturity_multiplier.toFixed(2) + '</b> × chains <b>' +
-      m.chain_multiplier.toFixed(2) + '</b> = <b>' + exact(row.implied_value_usd) + '</b>';
+      'TVL <b>' + exact(row.tvl_usd) + '</b> × ' + curve + ' <b>= ' + m.multiple.toFixed(3) + '</b> per $1' +
+      ((m.terms && m.terms.length) ? ' × ' + m.terms.map(function (t) { return (t.label || t.key) + ' <b>' + (t.shift >= 0 ? '+' : '') + Number(t.shift).toFixed(3) + '</b>'; }).join(' × ') : '') +
+      ' → implied <b>' + exact(row.implied_value_usd) + '</b>';
     panel.appendChild(eq);
 
     var facts = el('dl', 'facts');
@@ -386,18 +403,27 @@
     var byCat = {};
     DATA.rows.forEach(function (r) {
       var key = r.category || 'uncategorised';
-      byCat[key] = byCat[key] || { n: 0, multiple: r.model.category_multiple, kind: r.model.peers_kind, peers: r.model.peers_n };
+      var m = r.model && r.model.multiple !== undefined ? r.model.multiple : (r.tvl_usd > 0 ? r.implied_value_usd / r.tvl_usd : null);
+      if (!byCat[key]) byCat[key] = { n: 0, multiples: [] };
       byCat[key].n += 1;
+      if (m !== null) byCat[key].multiples.push(m);
     });
+    function median(list) {
+      if (!list.length) return null;
+      var s = list.slice().sort(function (a, b) { return a - b; });
+      var mid = Math.floor(s.length / 2);
+      return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+    }
     var body2 = document.querySelector('#peers tbody');
     Object.keys(byCat).sort(function (a, b) { return byCat[b].n - byCat[a].n; }).forEach(function (key) {
       var info = byCat[key];
+      var med = median(info.multiples);
       var tr = el('tr');
       tr.appendChild(el('td', null, key));
-      tr.appendChild(el('td', 'num', info.multiple.toFixed(2) + '×'));
-      tr.appendChild(el('td', 'num', info.kind === 'measured' ? String(info.peers) : '—'));
+      tr.appendChild(el('td', 'num', med === null ? '—' : med.toFixed(3) + '×'));
+      tr.appendChild(el('td', 'num', String(info.multiples.length)));
       tr.appendChild(el('td', 'num', String(info.n)));
-      tr.appendChild(el('td', null, info.kind === 'measured' ? 'measured median' : 'stated figure'));
+      tr.appendChild(el('td', null, 'from the fitted size curve'));
       body2.appendChild(tr);
     });
   })();
@@ -437,13 +463,14 @@
 
   (function drawChecks() {
     var grid = document.getElementById('checkgrid');
-    var c = DATA.calibration || {};
+    var Vf = DATA.value || {}, Of = DATA.odds || {};
     [
-      ['calibration pairs', String(c.pairs || 0), 'protocols with a market cap and a TVL'],
-      ['log-log slope', c.slope === undefined ? '—' : c.slope.toFixed(2), 'market cap per dollar of TVL, as an exponent'],
-      ['fit R²', c.r2 === undefined ? '—' : c.r2.toFixed(3), 'how much of the spread the fit explains'],
-      ['held-out R²', c.cvR2 === undefined ? '—' : c.cvR2.toFixed(3), 'five folds, a fifth held out each time'],
-      ['one-sigma band', c.band === undefined ? '—' : '×' + c.band.toFixed(2), 'the fit\'s own error, in value'],
+      ['value, walk-forward', Vf.out_of_sample_miss === undefined ? '—' : '×' + Vf.out_of_sample_miss.toFixed(2),
+        'median miss: fitted on ' + (Vf.walk_forward ? Vf.walk_forward.train : '—') + ' live protocols, scored on the next ' + (Vf.walk_forward ? Vf.walk_forward.test : '—')],
+      ['value, leave-one-out', Vf.loo_rmse === undefined ? '—' : Vf.loo_rmse.toFixed(4), 'RMSE of log10(mcap/TVL), every live protocol held out in turn'],
+      ['size curve', Vf.size === undefined ? '—' : 'slope ' + Vf.size.b.toFixed(3), 'the multiple a pre-token row gets from its TVL alone'],
+      ['token odds', Of.brier === undefined ? '—' : Of.brier.toFixed(3) + ' Brier', Of.auc === undefined ? '—' : 'AUC ' + Of.auc.toFixed(3) + ' over ' + Of.folds + ' folds'],
+      ['terms kept', Vf.kept_count === undefined ? '—' : Vf.kept_count + ' of ' + Vf.candidate_count, 'a term stays only when it cuts held-out error'],
       ['rows ranked', String(DATA.board_size), 'each with odds, a band and a verdict'],
     ].forEach(function (triple) {
       var box = el('div');
