@@ -281,3 +281,10 @@ button.vf[data-v="farm it"].on { background: var(--cyan); border-color: var(--cy
 .opp-name { display: block; color: var(--ink); font-size: 13px; margin: 1px 0 3px; }
 .opp-line { display: block; color: var(--ink-3); font: 11px var(--mono); }
 .opp-net { display: block; margin-top: 4px; color: var(--cyan); font: 600 12px var(--mono); }
+
+/* the board is the radar: make its rows readable on the cover, at 768 px wide */
+.split { margin-top: 10px; }
+.board table th, .board table td { font-size: 13px; padding: 6px 8px; }
+.board table th { font-size: 10.5px; letter-spacing: 0.08em; }
+.board .name { font-size: 13.5px; }
+.audit { margin-top: 18px; }
